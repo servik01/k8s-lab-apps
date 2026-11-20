@@ -1,0 +1,14 @@
+[Unit]
+Description=Unseal the lab Vault using its local Shamir key
+After=network.target kubelet.service
+StartLimitIntervalSec=10min
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+User=k8s
+Environment=KUBECONFIG=/home/k8s/.kube/config
+ExecStart=/home/k8s/.local/bin/vault-unseal
+TimeoutStartSec=60s
+Restart=on-failure
+RestartSec=30s

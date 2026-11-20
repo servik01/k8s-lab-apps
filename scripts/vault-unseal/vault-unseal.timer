@@ -1,0 +1,9 @@
+[Unit]
+Description=Unseal Vault 90 seconds after system boot
+
+[Timer]
+OnBootSec=90s
+AccuracySec=1s
+
+[Install]
+WantedBy=timers.target
