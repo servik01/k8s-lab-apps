@@ -4,6 +4,36 @@
 
 Лабораторный кластер Kubernetes, развёрнутый через `kubeadm`, в целях изучения и экспериментов.
 
+## Оглавление
+
+- [Справочник](#справочник)
+- [Топология](#топология)
+- [Стек](#стек)
+- [ArgoCD](#argocd)
+- [Доступ через NetBird](#netbird-доступ-к-сервисам-без-port-forward)
+- [Vault (Raft, одна реплика)](#vault-raft-одна-реплика)
+- [PostgreSQL (StatefulSet)](#postgresql-statefulset)
+- [Эксплуатация: после перезагрузки VM](#эксплуатация-после-перезагрузки-vm)
+- [Мониторинг (kube-prometheus-stack)](#мониторинг-kube-prometheus-stack)
+- [Troubleshooting (из опыта этой лабы)](#troubleshooting-из-опыта-этой-лабы)
+
+## Справочник
+
+| Сервис | Адрес или команда |
+| --- | --- |
+| Argo CD (NetBird) | `https://argocd-server.argocd.k8s.lab.internal` |
+| Grafana (NetBird) | `http://monitoring-grafana.monitoring.k8s.lab.internal` |
+| PostgreSQL (NetBird) | `postgres.postgres.k8s.lab.internal:5432`, `lab`, `lab_app` |
+| Prometheus | `https://prometheus.lab.local:30971` |
+| Hubble | `https://hubble.lab.local:30971` |
+| Kubernetes API | `k8s-api.lab.local:6443` |
+| Kubernetes | `kubectl get nodes` · `kubectl get pods -A` |
+| GitOps | `kubectl -n argocd get applications` |
+| Vault | `kubectl -n vault exec vault-0 -- vault status` |
+| Vault systemd | `sudo journalctl -b -u vault-unseal.service --no-pager` |
+
+Команду systemd выполнить на control-plane. Настройки DNS, учётных данных и доступа приведены в разделах сервисов.
+
 ## Топология
 
 | Роль | Hostname | IP | OS | RAM |
@@ -30,9 +60,9 @@ ArgoCD и Grafana перенесены на worker для разгрузки con
 | Ingress          | ingress-nginx (NodePort: 80→32337, 443→30971)        |
 | TLS              | cert-manager + `ClusterIssuer/selfsigned-issuer`     |
 | Metrics          | metrics-server (`--kubelet-insecure-tls`)            |
-| GitOps           | ArgoCD + ApplicationSet (репозиторий `k8s-lab-apps`) |
+| GitOps           | ArgoCD `v3.6.2` + ApplicationSet (репозиторий `k8s-lab-apps`) |
 | Хранилище        | local-path-provisioner v0.0.37 (default StorageClass `local-path`) |
-| Секреты          | Vault (чарт 0.34.0, Vault 2.0.3), Raft на PVC, 1 реплика, ручной unseal; конфигурация в `iac/vault` (OpenTofu) |
+| Секреты          | Vault (чарт 0.34.0, Vault 2.0.3), Raft на PVC, 1 реплика, unseal при загрузке через systemd; конфигурация в `iac/vault` (OpenTofu) |
 | Мониторинг       | kube-prometheus-stack 91.9.0 (Prometheus, Grafana, Alertmanager), данные на PVC |
 | Сеть, наблюдаемость | Hubble (relay + UI), метрики Cilium в Prometheus |
 | Тестовые приложения | `nginx-demo`, `whoami`, `rbac-demo`, `netpol-demo`, `vault-demo` (multi-arch образы под arm64) |
@@ -216,7 +246,8 @@ EOF
 
 ```bash
 kubectl create namespace argocd
-kubectl apply -n argocd -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/install.yaml
+kubectl apply -n argocd --server-side \
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.2/manifests/install.yaml
 kubectl -n argocd rollout status deployment argocd-server
 ```
 
@@ -239,6 +270,8 @@ kubectl -n argocd port-forward --address 0.0.0.0 svc/argocd-server 8080:443
 ```bash
 argocd account update-password
 ```
+
+23 ноября 2026 Argo CD обновлён с `v3.5.3` до `v3.6.2`. Применён официальный манифест с сохранением локальных параметров размещения, числа реплик и настроек ConfigMap. Все пять активных компонентов готовы на `k8s-worker`, 17 Application в состоянии `Synced / Healthy`, а `/api/version` через NetBird вернул `v3.6.2`. Закрытая копия перед обновлением лежит на control-plane в `~/argocd-upgrade-3.6.2/backup.json`. Она содержит Kubernetes Secrets. [Argo CD v3.6.2](https://github.com/argoproj/argo-cd/releases/tag/v3.6.2)
 
 ### Размещение ArgoCD
 
@@ -371,14 +404,20 @@ kubectl -n vault exec vault-0 -- vault operator init \
 chmod 600 ~/vault-init.json
 ```
 
-Unseal (нужен после каждого перезапуска пода и перезагрузки VM):
+На control-plane таймер `vault-unseal.timer` срабатывает через 90 секунд после загрузки. Сервис работает от пользователя `k8s` с `/home/k8s/.kube/config`, читает долю Shamir из `~/vault-init.json` и передаёт её через stdin. При ошибке systemd повторяет запуск через 30 секунд, с лимитом 10 запусков за 10 минут. Хранить файл с правами `0600`. В нём находятся полная доля Shamir (1 из 1) и первоначальный root token.
+
+Установка из корня репозитория на control-plane от пользователя `k8s`:
 
 ```bash
-kubectl -n vault exec vault-0 -- vault operator unseal \
-  "$(jq -r '.unseal_keys_b64[0]' ~/vault-init.json)"
+install -Dm700 scripts/vault-unseal.sh ~/.local/bin/vault-unseal
+sudo install -m644 scripts/vault-unseal/vault-unseal.{service,timer} /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now vault-unseal.timer
 ```
 
-Конфигурация Vault (mount `secret/` KV v2, auth `kubernetes`, политика и роль) описана кодом в `iac/vault/` и применяется OpenTofu, см. раздел «Vault как код (OpenTofu)». Руками остаются только `operator init`, unseal и значения самих секретов.
+После перезапуска только пода запустить `~/.local/bin/vault-unseal` вручную. Эта схема автоматизирует запуск с существующим Shamir seal.
+
+Конфигурация Vault (mount `secret/` KV v2, auth `kubernetes`, политика и роль) описана кодом в `iac/vault/` и применяется OpenTofu, см. раздел «Vault как код (OpenTofu)». Инициализация и значения секретов задаются вручную.
 
 Токен-ревью Vault делает токеном собственного ServiceAccount: чарт создаёт ему биндинг `vault-server-binding` на `system:auth-delegator`. Приложение `workloads/vault-demo` получает секрет через аннотации `vault.hashicorp.com/*` (injector добавляет init-контейнер и sidecar `vault-agent`, секрет появляется в `/vault/secrets/config.txt`). Проверка отказа: токен чужого ServiceAccount получает `403 service account name not authorized`.
 
@@ -631,17 +670,14 @@ curl -k -sS --connect-timeout 10 --max-time 20 \
 
 Ноды обслуживаются по одной. При выключении control-plane API, Vault и Prometheus недоступны, worker можно оставить включённым. После изменения RAM control-plane до 6144 MiB выполнены запуск, unseal Vault и проверка приложений. После перезапуска одного worker Vault не требует unseal, если `vault-0` не перезапускался. `/proc/swaps` проверяется на обеих нодах.
 
-Kubernetes стартует сам (`containerd` и `kubelet` в автозапуске), на подъём нужно 3–5 минут. Вручную после перезагрузки:
-
-1. Распечатать Vault (команда выше), иначе `vault-demo` и все поды с injector'ом остаются не готовы.
-2. Открыть ArgoCD через NetBird: `https://argocd-server.argocd.k8s.lab.internal`. Port-forward остаётся запасным способом: `kubectl -n argocd port-forward --address 0.0.0.0 svc/argocd-server 8080:443`.
-
-Проверка после загрузки:
+После загрузки проверить готовность нод, журнал unseal и статус Vault. При тестовой перезагрузке 20 ноября systemd запустил сервис через 90,5 секунды, Vault распечатался примерно на 91-й секунде.
 
 ```bash
-cat /proc/swaps                                  # только заголовок
+cat /proc/swaps
 kubectl get nodes
-kubectl get pods -A | grep -v ' Running '
+kubectl get pods -A
+sudo journalctl -b -u vault-unseal.service --no-pager
+kubectl -n vault exec vault-0 -- vault status
 ```
 
 ## Бэкапы etcd
@@ -955,12 +991,7 @@ Drain делает ноду недоступной для новых назна�
 
 ```bash
 kubectl -n vault wait --for=jsonpath='{.status.phase}'=Running pod/vault-0 --timeout=180s
-(
-  set -euo pipefail
-  set +x
-  jq -er '.unseal_keys_b64[0]' "$HOME/vault-init.json" \
-    | kubectl -n vault exec -i vault-0 -- sh -ec 'IFS= read -r key; vault operator unseal "$key" >/dev/null'
-)
+~/.local/bin/vault-unseal
 kubectl -n vault exec vault-0 -- vault status
 kubectl -n vault wait --for=condition=Ready pod/vault-0 --timeout=180s
 kubectl -n linkerd get pods
@@ -1229,7 +1260,7 @@ kubectl port-forward --address 0.0.0.0 svc/<service> <local-port>:<remote-port>
 CRD `applicationsets.argoproj.io` не установился вместе с ArgoCD: манифест слишком большой для обычного `kubectl apply` (лимит на аннотацию `last-applied-configuration`), остальные ресурсы при этом применяются, поэтому ArgoCD в целом работает. Проверить: `kubectl get crd | grep argoproj`. Исправление:
 ```bash
 kubectl apply --server-side --force-conflicts \
-  -f https://raw.githubusercontent.com/argoproj/argo-cd/stable/manifests/crds/applicationset-crd.yaml
+  -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.2/manifests/crds/applicationset-crd.yaml
 kubectl -n argocd rollout restart deployment argocd-applicationset-controller
 ```
 
