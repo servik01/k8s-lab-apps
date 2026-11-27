@@ -512,6 +512,10 @@ Role `lab_app` was created manually with `LOGIN`, `NOSUPERUSER`, `NOCREATEDB`, `
 
 Verified: password-based TCP login, creating tables and changing its own data in `app`, and `permission denied` when reading administrator-owned `public.persistence_check`. The test table was rolled back. This user owns its schema and is not read-only; shared `PUBLIC` privileges were not separately hardened. The role lives in the database and is not recreated by manifests on a fresh installation. PostgreSQL backups are not configured; etcd snapshots do not include PVC data.
 
+## Redis practice lab
+
+Redis 8.12.0 runs in the `redis-lab` namespace and is managed by the `redis-lab` Argo CD application.
+
 ## Linkerd (service mesh)
 
 Installed Linkerd `edge-26.11.1` (Linux ARM64 CLI, Helm charts `2026.11.1`). Its control plane runs on node `kubernetes`, one replica per component, with a control-plane toleration: `linkerd-destination` (4/4), `linkerd-identity` (2/2), and `linkerd-proxy-injector` (2/2). Linkerd Viz and an additional Prometheus were not installed.

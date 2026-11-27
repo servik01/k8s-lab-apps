@@ -512,6 +512,10 @@ kubectl -n postgres exec postgres-0 -- \
 
 Проверено: пользователь входит через TCP с паролем, создаёт таблицы и изменяет свои данные в `app`, но получает `permission denied` при чтении `public.persistence_check`, принадлежащей администратору. Тестовая таблица отменена через `ROLLBACK`. Это пользователь-владелец своей схемы, а не роль только для чтения; общие права `PUBLIC` отдельно не ужесточались. Роль хранится в самой базе и не создаётся манифестами при установке с нуля. Бэкапы PostgreSQL пока не настроены; снимки etcd не включают данные PVC.
 
+## Учебный стенд Redis
+
+Redis 8.12.0 развёрнут в namespace `redis-lab` и управляется приложением Argo CD `redis-lab`.
+
 ## Linkerd (service mesh)
 
 Установлен Linkerd `edge-26.11.1` (Linux ARM64 CLI, Helm-чарты `2026.11.1`). Control plane на ноде `kubernetes`, по одной реплике, с toleration control-plane: `linkerd-destination` (4/4), `linkerd-identity` (2/2), `linkerd-proxy-injector` (2/2). Linkerd Viz и дополнительный Prometheus не устанавливались.
