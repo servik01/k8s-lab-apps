@@ -52,3 +52,13 @@ hubble:
         - secretName: hubble-tls
           hosts:
             - hubble.lab.local
+
+gatewayAPI:
+  enabled: true
+  gatewayClass:
+    create: true
+  hostNetwork:
+    enabled: true
+    nodes:
+      matchLabels:
+        kubernetes.io/hostname: kubernetes

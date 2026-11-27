@@ -1,0 +1,176 @@
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: nginx
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: https
+  hostnames:
+    - nginx.lab.local
+  rules:
+    - backendRefs:
+        - name: nginx-demo
+          namespace: nginx-demo
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: whoami
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: https
+  hostnames:
+    - whoami.lab.local
+  rules:
+    - backendRefs:
+        - name: whoami
+          namespace: whoami
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: grafana
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: https
+  hostnames:
+    - grafana.lab.local
+  rules:
+    - backendRefs:
+        - name: monitoring-grafana
+          namespace: monitoring
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: prometheus
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: https
+  hostnames:
+    - prometheus.lab.local
+  rules:
+    - backendRefs:
+        - name: monitoring-kube-prometheus-prometheus
+          namespace: monitoring
+          port: 9090
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: hubble
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: https
+  hostnames:
+    - hubble.lab.local
+  rules:
+    - backendRefs:
+        - name: hubble-ui
+          namespace: kube-system
+          port: 80
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: lab-gateway-nginx
+  namespace: nginx-demo
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: lab-gateway
+  to:
+    - group: ""
+      kind: Service
+      name: nginx-demo
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: lab-gateway-whoami
+  namespace: whoami
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: lab-gateway
+  to:
+    - group: ""
+      kind: Service
+      name: whoami
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: lab-gateway-grafana
+  namespace: monitoring
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: lab-gateway
+  to:
+    - group: ""
+      kind: Service
+      name: monitoring-grafana
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: lab-gateway-prometheus
+  namespace: monitoring
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: lab-gateway
+  to:
+    - group: ""
+      kind: Service
+      name: monitoring-kube-prometheus-prometheus
+---
+apiVersion: gateway.networking.k8s.io/v1beta1
+kind: ReferenceGrant
+metadata:
+  name: lab-gateway-hubble
+  namespace: kube-system
+spec:
+  from:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: lab-gateway
+  to:
+    - group: ""
+      kind: Service
+      name: hubble-ui
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: https-redirect
+spec:
+  parentRefs:
+    - name: lab
+      sectionName: http
+  hostnames:
+    - nginx.lab.local
+    - whoami.lab.local
+    - grafana.lab.local
+    - prometheus.lab.local
+    - hubble.lab.local
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect:
+            scheme: https
+            port: 30443
+            statusCode: 308

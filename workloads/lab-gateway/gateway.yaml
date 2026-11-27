@@ -1,0 +1,41 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: lab-gateway
+spec:
+  secretName: lab-gateway-tls
+  issuerRef:
+    name: selfsigned-issuer
+    kind: ClusterIssuer
+  dnsNames:
+    - nginx.lab.local
+    - whoami.lab.local
+    - grafana.lab.local
+    - prometheus.lab.local
+    - hubble.lab.local
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: lab
+spec:
+  gatewayClassName: cilium
+  listeners:
+    - name: https
+      protocol: HTTPS
+      port: 30443
+      hostname: "*.lab.local"
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - name: lab-gateway-tls
+      allowedRoutes:
+        namespaces:
+          from: Same
+    - name: http
+      protocol: HTTP
+      port: 30080
+      hostname: "*.lab.local"
+      allowedRoutes:
+        namespaces:
+          from: Same
