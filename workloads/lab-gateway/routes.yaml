@@ -172,5 +172,5 @@ spec:
         - type: RequestRedirect
           requestRedirect:
             scheme: https
-            port: 30443
+            port: 30971
             statusCode: 308

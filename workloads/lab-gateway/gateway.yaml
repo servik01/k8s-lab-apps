@@ -23,7 +23,7 @@ spec:
   listeners:
     - name: https
       protocol: HTTPS
-      port: 30443
+      port: 30971
       hostname: "*.lab.local"
       tls:
         mode: Terminate
@@ -34,7 +34,7 @@ spec:
           from: Same
     - name: http
       protocol: HTTP
-      port: 30080
+      port: 32337
       hostname: "*.lab.local"
       allowedRoutes:
         namespaces:
