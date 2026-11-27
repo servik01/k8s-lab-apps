@@ -35,30 +35,8 @@ kube-prometheus-stack:
     persistence:
       enabled: true
       existingClaim: grafana-worker-data
-    ingress:
-      enabled: true
-      ingressClassName: nginx
-      annotations:
-        cert-manager.io/cluster-issuer: selfsigned-issuer
-      hosts:
-        - grafana.lab.local
-      tls:
-        - secretName: grafana-tls
-          hosts:
-            - grafana.lab.local
 
   prometheus:
-    ingress:
-      enabled: true
-      ingressClassName: nginx
-      annotations:
-        cert-manager.io/cluster-issuer: selfsigned-issuer
-      hosts:
-        - prometheus.lab.local
-      tls:
-        - secretName: prometheus-tls
-          hosts:
-            - prometheus.lab.local
     prometheusSpec:
       retention: 7d
       tolerations:

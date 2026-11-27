@@ -41,17 +41,6 @@ hubble:
         effect: NoSchedule
   ui:
     enabled: true
-    ingress:
-      enabled: true
-      className: nginx
-      annotations:
-        cert-manager.io/cluster-issuer: selfsigned-issuer
-      hosts:
-        - hubble.lab.local
-      tls:
-        - secretName: hubble-tls
-          hosts:
-            - hubble.lab.local
 
 gatewayAPI:
   enabled: true

@@ -47,7 +47,7 @@ Control-plane endpoint: `k8s-api.lab.local` → `192.168.64.55` (прописа�
 
 ArgoCD и Grafana перенесены на worker для разгрузки control-plane. Grafana использует отдельный статический local PV/PVC `grafana-worker-data`, данные скопированы с сохранением владельцев и прав. Память control-plane уменьшена с 8 до 6 GB; после перезапуска обе ноды `Ready`, все девять существовавших на тот момент Application `Synced / Healthy`. Последний замер: control-plane 2925 MiB (50%), worker 2166 MiB (56%); это наблюдение после загрузки, а не гарантия пикового потребления.
 
-Файрвол на worker (`ufw`, `default deny incoming`): остались только SSH (22) и весь трафик с control-plane (`sudo ufw allow from 192.168.64.55`). Без второго правила control-plane не достаёт до kubelet (порт 10250), и `kubectl exec`/`logs` для подов на worker падают с `i/o timeout`. Правила под Calico (BGP, VXLAN, Typha, `10.244.0.0/16`) удалены: Cilium ходит между нодами по трафику, разрешённому правилом для control-plane. Отдельно на worker загружается таблица nftables `ansible_nodeport` (`/etc/nftables.d/ansible-nodeport.nft`, юнит `ansible-nodeport-firewall.service`): она пропускает NodePort (30000–32767) только из перечисленных подсетей, в их число добавлена `192.168.64.0/24`, иначе доступ с Mac к ingress-nginx ломается, когда он оказывается на worker. На control-plane `ufw` не установлен.
+Файрвол на worker (`ufw`, `default deny incoming`): остались только SSH (22) и весь трафик с control-plane (`sudo ufw allow from 192.168.64.55`). Без второго правила control-plane не достаёт до kubelet (порт 10250), и `kubectl exec`/`logs` для подов на worker падают с `i/o timeout`. Правила под Calico (BGP, VXLAN, Typha, `10.244.0.0/16`) удалены: Cilium ходит между нодами по трафику, разрешённому правилом для control-plane. Отдельно на worker загружается таблица nftables `ansible_nodeport` (`/etc/nftables.d/ansible-nodeport.nft`, юнит `ansible-nodeport-firewall.service`): она пропускает NodePort (30000–32767) только из перечисленных подсетей, включая `192.168.64.0/24`. На control-plane `ufw` не установлен.
 
 ## Стек
 
@@ -57,7 +57,7 @@ ArgoCD и Grafana перенесены на worker для разгрузки con
 | Container runtime| containerd (SystemdCgroup=true)                      |
 | CNI              | Cilium 1.20.1 под управлением ArgoCD (`platform/cilium/values.yaml`), `kubeProxyReplacement=true` |
 | kube-proxy       | удалён, его роль выполняет Cilium (см. раздел «Установка Cilium») |
-| Ingress          | ingress-nginx (NodePort: 80→32337, 443→30971)        |
+| Ingress | Gateway API в Cilium, HTTP 32337 и HTTPS 30971 на control-plane |
 | TLS              | cert-manager + `ClusterIssuer/selfsigned-issuer`     |
 | Metrics          | metrics-server (`--kubelet-insecure-tls`)            |
 | GitOps           | ArgoCD `v3.6.2` + ApplicationSet (репозиторий `k8s-lab-apps`) |
@@ -67,7 +67,7 @@ ArgoCD и Grafana перенесены на worker для разгрузки con
 | Сеть, наблюдаемость | Hubble (relay + UI), метрики Cilium в Prometheus |
 | Тестовые приложения | `nginx-demo`, `whoami`, `rbac-demo`, `netpol-demo`, `vault-demo` (multi-arch образы под arm64) |
 | База данных | PostgreSQL `postgres:17-bookworm` (проверена 17.11, arm64), StatefulSet, PVC 2Gi на worker |
-| Service mesh | Linkerd `edge-26.11.1`, Helm-чарты `2026.11.1`, Gateway API CRD `v1.5.1`; ingress остаётся ingress-nginx |
+| Service mesh | Linkerd `edge-26.11.1`, Helm-чарты `2026.11.1`, Gateway API CRD `v1.5.1` |
 | Синхронизация секретов | External Secrets Operator, чарт `2.14.0`, Vault Kubernetes auth |
 | Доступ к сервисам | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana и PostgreSQL; Cloud-конфигурация в приватном репозитории Netbird |
 
@@ -203,22 +203,17 @@ kubectl -n kube-system patch deployment metrics-server --type=strategic \
   --patch-file=platform/metrics-server/placement-patch.yaml
 ```
 
-## ingress-nginx
+## Gateway API (Cilium)
+
+Cilium управляет Gateway `lab-gateway/lab`. Слушатели работают в сети control-plane `192.168.64.55`: HTTPS на `30971`, HTTP на `32337` с перенаправлением 308 на HTTPS. Существующие DNS-записи или записи `/etc/hosts` должны указывать на control-plane. Сертификат Gateway от `selfsigned-issuer` покрывает nginx, whoami, Grafana, Prometheus и Hubble.
+
+GitOps-манифесты находятся в `workloads/lab-gateway/`. HTTPRoute ссылаются на сервисы в других namespace через ReferenceGrant для каждого сервиса. Контроллер включается в `platform/cilium/values.yaml`. При первом включении перезапустить оператор и при необходимости обновить агенты Cilium по одной ноде. Старый ingress-nginx удалён после проверки всех пяти маршрутов и редиректов на прежних портах.
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.0/deploy/static/provider/cloud/deploy.yaml
-
-# Нет облачного LoadBalancer — переключаем на NodePort
-kubectl -n ingress-nginx patch svc ingress-nginx-controller -p '{"spec": {"type": "NodePort"}}'
-
-# Манифест cloud/deploy.yaml ставит externalTrafficPolicy: Local: NodePort тогда отвечает
-# только на той ноде, где стоит под. С двумя нодами это ломает доступ: под может переехать
-# на worker, а /etc/hosts на клиенте указывает на control-plane. Переключаем на Cluster.
-kubectl -n ingress-nginx patch svc ingress-nginx-controller -p '{"spec": {"externalTrafficPolicy": "Cluster"}}'
-kubectl -n ingress-nginx get svc ingress-nginx-controller
+kubectl get gatewayclass cilium
+kubectl -n lab-gateway get gateway,httproute,certificate
+curl -k --resolve nginx.lab.local:30971:192.168.64.55 https://nginx.lab.local:30971/
 ```
-
-При `Cluster` NodePort отвечает на любой ноде и пересылает трафик на под, где бы он ни стоял; цена: приложение видит адрес ноды, а не реальный IP клиента (для лабы не важно). Симптом `Local`: `curl` на NodePort control-plane молчит, а напрямую на ноду с подом возвращает 200.
 
 ## cert-manager
 
@@ -372,7 +367,7 @@ git push "https://<user>:${MY_GH_TOKEN}@github.com/<user>/k8s-lab-apps.git" main
 
 ### Доступ к приложениям с Mac
 
-Через ingress-nginx по NodePort HTTPS (30971) с самоподписанным сертификатом. На Mac в `/etc/hosts`:
+Доступ через Cilium Gateway по HTTPS на порту 30971 с самоподписанным сертификатом. На Mac в `/etc/hosts`:
 
 ```
 192.168.64.55 nginx.lab.local whoami.lab.local
@@ -475,7 +470,7 @@ KUBECONFIG=/dev/null kubectl --server=https://k8s-api.lab.local:6443 \
   delete pod -n rbac-demo -l app=sample                  # Forbidden
 ```
 
-**`workloads/netpol-demo`**: `web` (nginx) и `client` с меткой `role=client`. Политики: `default-deny-ingress`, `allow-client-to-web` и `client-egress` (только `web:80` и DNS в `kube-system`). Блокировка проявляется как **таймаут**, а не как отказ в соединении; при проблемах с DNS вместо таймаута будет `bad address`. Важно: `default-deny-ingress` в namespace с ingress-nginx сломает доступ извне, если не разрешить трафик из namespace `ingress-nginx`.
+**`workloads/netpol-demo`**: `web` (nginx) и `client` с меткой `role=client`. Политики: `default-deny-ingress`, `allow-client-to-web` и `client-egress` (только `web:80` и DNS в `kube-system`). Блокировка проявляется как **таймаут**, а не как отказ в соединении; при проблемах с DNS вместо таймаута будет `bad address`.
 
 ## PostgreSQL (StatefulSet)
 
@@ -525,7 +520,7 @@ kubectl -n postgres exec postgres-0 -- \
 
 В `platform/cilium/values.yaml` задано `socketLB.hostNamespaceOnly: true`, `kubeProxyReplacement: true` сохранён. После синхронизации агенты Cilium перезапущены по одному; оба подтвердили `Socket LB Coverage: Hostns-only`, health показал успешные host/endpoint проверки обеих нод. Это позволяет прокси Linkerd перехватывать трафик до балансировки Service в pod namespace.
 
-Gateway API CRD `v1.5.1` установлены вручную через server-side apply стандартного bundle. Они нужны Linkerd для маршрутов и политик; ingress-nginx и существующие Ingress не заменялись. Experimental `TCPRoute` не установлен; предупреждение policy-controller о пропуске watch этого типа не помешало успешной проверке.
+Gateway API CRD `v1.5.1` установлены вручную через server-side apply стандартного bundle. Linkerd использует их для маршрутов и политик, Cilium — для входящего трафика. Experimental `TCPRoute` не установлен; предупреждение policy-controller о пропуске watch этого типа не помешало успешной проверке.
 
 ### Сертификаты и GitOps
 
@@ -731,7 +726,7 @@ kubectl -n monitoring get secret grafana-admin -o jsonpath='{.data.admin-passwor
 Ключевые значения `values.yaml`:
 
 - Alertmanager включён: одна реплика и PVC 1Gi на control-plane; внешние каналы уведомлений пока не настроены.
-- Grafana и Prometheus за ingress-nginx с TLS от `selfsigned-issuer` (`grafana.lab.local`, `prometheus.lab.local`).
+- Grafana и Prometheus за Cilium Gateway с TLS от `selfsigned-issuer` (`grafana.lab.local`, `prometheus.lab.local`).
 - Prometheus: 5Gi на `local-path` control-plane, retention 7 дней; toleration позволяет пересоздать под на этой ноде.
 - Grafana: 1Gi, `persistence.existingClaim: grafana-worker-data`, `nodeSelector` на `k8s-worker`, без toleration control-plane. Статические PV/PVC описаны в `workloads/monitoring/templates/grafana-worker-storage.yaml`: `storageClassName: ""`, `Retain`, local path `/opt/local-path-provisioner/grafana-worker-data`.
 - `serviceMonitorSelectorNilUsesHelmValues: false` и `podMonitorSelectorNilUsesHelmValues: false`: Prometheus подхватывает ServiceMonitor и PodMonitor любых приложений, а не только с меткой этого релиза.

@@ -47,7 +47,7 @@ The cluster has two nodes. The control-plane has the standard `node-role.kuberne
 
 ArgoCD and Grafana have moved to the worker to reduce control-plane memory usage. Grafana uses a separate static local PV/PVC, `grafana-worker-data`; its data was copied with ownership and permissions preserved. Control-plane RAM was reduced from 8 to 6 GB. After reboot, both nodes were `Ready` and all nine Applications present at that time were `Synced / Healthy`. The latest reading was 2925 MiB (50%) on the control-plane and 2166 MiB (56%) on the worker; this is a post-boot observation, not a peak usage guarantee.
 
-The worker firewall (`ufw`, `default deny incoming`) allows only SSH (22) and all traffic from the control-plane (`sudo ufw allow from 192.168.64.55`). Without the latter rule, the control-plane cannot reach kubelet (port 10250), and `kubectl exec`/`logs` for worker pods fail with `i/o timeout`. Calico rules (BGP, VXLAN, Typha, `10.244.0.0/16`) have been removed: Cilium's traffic between these nodes is covered by the control-plane rule. The worker also loads the nftables table `ansible_nodeport` (`/etc/nftables.d/ansible-nodeport.nft`, unit `ansible-nodeport-firewall.service`). It permits NodePort traffic (30000–32767) only from listed subnets; `192.168.64.0/24` was added so the Mac can access ingress-nginx when it runs on the worker. The control-plane does not have `ufw` installed.
+The worker firewall (`ufw`, `default deny incoming`) allows only SSH (22) and all traffic from the control-plane (`sudo ufw allow from 192.168.64.55`). Without the latter rule, the control-plane cannot reach kubelet (port 10250), and `kubectl exec`/`logs` for worker pods fail with `i/o timeout`. Calico rules (BGP, VXLAN, Typha, `10.244.0.0/16`) have been removed: Cilium's traffic between these nodes is covered by the control-plane rule. The worker also loads the nftables table `ansible_nodeport` (`/etc/nftables.d/ansible-nodeport.nft`, unit `ansible-nodeport-firewall.service`). It permits NodePort traffic (30000–32767) only from listed subnets, including `192.168.64.0/24`. The control-plane does not have `ufw` installed.
 
 ## Stack
 
@@ -57,7 +57,7 @@ The worker firewall (`ufw`, `default deny incoming`) allows only SSH (22) and al
 | Container runtime | containerd (`SystemdCgroup=true`) |
 | CNI | Cilium 1.20.1 managed by ArgoCD (`platform/cilium/values.yaml`), `kubeProxyReplacement=true` |
 | kube-proxy | Removed; Cilium handles its role (see Installing Cilium) |
-| Ingress | ingress-nginx (NodePort: 80→32337, 443→30971) |
+| Ingress | Cilium Gateway API, HTTP 32337 and HTTPS 30971 on the control-plane |
 | TLS | cert-manager + `ClusterIssuer/selfsigned-issuer` |
 | Metrics | metrics-server (`--kubelet-insecure-tls`) |
 | GitOps | ArgoCD `v3.6.2` + ApplicationSet (`k8s-lab-apps` repository) |
@@ -67,7 +67,7 @@ The worker firewall (`ufw`, `default deny incoming`) allows only SSH (22) and al
 | Network observability | Hubble (relay + UI), Cilium metrics in Prometheus |
 | Demo applications | `nginx-demo`, `whoami`, `rbac-demo`, `netpol-demo`, `vault-demo` (multi-arch images supporting arm64) |
 | Database | PostgreSQL `postgres:17-bookworm` (verified 17.11, arm64), StatefulSet, 2Gi PVC on worker |
-| Service mesh | Linkerd `edge-26.11.1`, Helm charts `2026.11.1`, Gateway API CRDs `v1.5.1`; ingress remains ingress-nginx |
+| Service mesh | Linkerd `edge-26.11.1`, Helm charts `2026.11.1`, Gateway API CRDs `v1.5.1` |
 | Secret synchronization | External Secrets Operator, chart `2.14.0`, Vault Kubernetes auth |
 | Service access | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana, PostgreSQL; Cloud configuration in the private Netbird repository |
 
@@ -203,22 +203,17 @@ kubectl -n kube-system patch deployment metrics-server --type=strategic \
   --patch-file=platform/metrics-server/placement-patch.yaml
 ```
 
-## ingress-nginx
+## Gateway API (Cilium)
+
+Cilium manages Gateway `lab-gateway/lab`. Its host-network listeners bind to the control-plane `192.168.64.55`, using HTTPS on `30971` and an HTTP 308 redirect on `32337`. Keep the existing host records pointing to the control-plane. The Gateway TLS certificate covers nginx, whoami, Grafana, Prometheus, and Hubble and uses `selfsigned-issuer`.
+
+GitOps resources live in `workloads/lab-gateway/`. The HTTPRoutes use cross-namespace Service references authorized by narrowly scoped ReferenceGrants. Cilium values in `platform/cilium/values.yaml` enable the controller. On initial enablement, restart the operator and roll the agents one node at a time if needed. The old ingress-nginx controller was removed after testing all five routes and their redirects on the existing ports.
 
 ```bash
-kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.13.0/deploy/static/provider/cloud/deploy.yaml
-
-# No cloud LoadBalancer: switch to NodePort
-kubectl -n ingress-nginx patch svc ingress-nginx-controller -p '{"spec": {"type": "NodePort"}}'
-
-# cloud/deploy.yaml sets externalTrafficPolicy: Local, so NodePort responds
-# only on the node hosting the pod. With two nodes, access breaks if the pod moves
-# to the worker while the client /etc/hosts points to the control-plane. Use Cluster.
-kubectl -n ingress-nginx patch svc ingress-nginx-controller -p '{"spec": {"externalTrafficPolicy": "Cluster"}}'
-kubectl -n ingress-nginx get svc ingress-nginx-controller
+kubectl get gatewayclass cilium
+kubectl -n lab-gateway get gateway,httproute,certificate
+curl -k --resolve nginx.lab.local:30971:192.168.64.55 https://nginx.lab.local:30971/
 ```
-
-With `Cluster`, NodePort accepts traffic on any node and forwards it to the pod wherever it runs. The application sees the node's address instead of the original client IP, which is acceptable for this lab. A symptom of `Local`: `curl` to the control-plane NodePort gets no response, while the same request to the node hosting the pod returns 200.
 
 ## cert-manager
 
@@ -372,7 +367,7 @@ git push "https://<user>:${MY_GH_TOKEN}@github.com/<user>/k8s-lab-apps.git" main
 
 ### Accessing applications from the Mac
 
-Access is through ingress-nginx on the HTTPS NodePort (30971) with a self-signed certificate. Add to `/etc/hosts` on the Mac:
+Access is through the Cilium Gateway on HTTPS port 30971 with a self-signed certificate. Add to `/etc/hosts` on the Mac:
 
 ```
 192.168.64.55 nginx.lab.local whoami.lab.local
@@ -475,7 +470,7 @@ KUBECONFIG=/dev/null kubectl --server=https://k8s-api.lab.local:6443 \
   delete pod -n rbac-demo -l app=sample                  # Forbidden
 ```
 
-**`workloads/netpol-demo`**: `web` (nginx) and `client` labeled `role=client`. Policies: `default-deny-ingress`, `allow-client-to-web`, and `client-egress` (only `web:80` and DNS in `kube-system`). Blocked traffic results in a **timeout**, rather than connection refusal; DNS issues produce `bad address` instead. Applying `default-deny-ingress` in a namespace served by ingress-nginx breaks external access unless traffic from namespace `ingress-nginx` is allowed.
+**`workloads/netpol-demo`**: `web` (nginx) and `client` labeled `role=client`. Policies: `default-deny-ingress`, `allow-client-to-web`, and `client-egress` (only `web:80` and DNS in `kube-system`). Blocked traffic results in a **timeout**, rather than connection refusal; DNS issues produce `bad address` instead.
 
 ## PostgreSQL (StatefulSet)
 
@@ -525,7 +520,7 @@ Installed Linkerd `edge-26.11.1` (Linux ARM64 CLI, Helm charts `2026.11.1`). Its
 
 `platform/cilium/values.yaml` sets `socketLB.hostNamespaceOnly: true` while retaining `kubeProxyReplacement: true`. Following sync, Cilium agents were restarted one at a time; both reported `Socket LB Coverage: Hostns-only`, and health checks passed for hosts and endpoints on both nodes. This allows Linkerd proxies to intercept traffic before Service load balancing within pod namespaces.
 
-Gateway API CRDs `v1.5.1` were manually installed using server-side apply of the standard bundle. Linkerd uses them for routing and policies; ingress-nginx and existing Ingress resources remain in place. Experimental `TCPRoute` was not installed; the policy-controller warning about skipping its watch did not prevent successful checks.
+Gateway API CRDs `v1.5.1` were manually installed using server-side apply of the standard bundle. Linkerd uses them for routing and policies. Cilium uses them for ingress. Experimental `TCPRoute` was not installed; the policy-controller warning about skipping its watch did not prevent successful checks.
 
 ### Certificates and GitOps
 
@@ -731,7 +726,7 @@ The ApplicationSet template includes `ServerSideApply=true`: this chart's CRDs e
 Key `values.yaml` settings:
 
 - Alertmanager is enabled: one replica and a 1Gi PVC on the control-plane; external notification channels are not configured yet.
-- Grafana and Prometheus are exposed through ingress-nginx with TLS from `selfsigned-issuer` (`grafana.lab.local`, `prometheus.lab.local`).
+- Grafana and Prometheus are exposed through the Cilium Gateway with TLS from `selfsigned-issuer` (`grafana.lab.local`, `prometheus.lab.local`).
 - Prometheus: 5Gi on control-plane `local-path`, 7-day retention; a toleration allows its pod to restart on that node.
 - Grafana: 1Gi, `persistence.existingClaim: grafana-worker-data`, `nodeSelector` targeting `k8s-worker`, no control-plane toleration. Static PV/PVC definitions are in `workloads/monitoring/templates/grafana-worker-storage.yaml`: `storageClassName: ""`, `Retain`, local path `/opt/local-path-provisioner/grafana-worker-data`.
 - `serviceMonitorSelectorNilUsesHelmValues: false` and `podMonitorSelectorNilUsesHelmValues: false`: Prometheus discovers ServiceMonitor and PodMonitor resources from all applications, regardless of this release's label.
