@@ -82,11 +82,9 @@ spec:
             password => "${LAB_ES_PASSWORD}"
             ssl_certificate_authorities => "${LAB_ES_SSL_CERTIFICATE_AUTHORITY}"
             ecs_compatibility => "v8"
-            data_stream => true
-            data_stream_auto_routing => false
-            data_stream_type => "logs"
-            data_stream_dataset => "k8s.container"
-            data_stream_namespace => "lab"
+            data_stream => false
+            action => "create"
+            index => "logs-k8s.container-lab"
             ilm_enabled => false
             manage_template => true
             template_api => "composable"

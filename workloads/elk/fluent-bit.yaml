@@ -49,6 +49,7 @@ data:
         Read_from_Head       Off
         Read_Newly_Discovered_Files_From_Head On
         Refresh_Interval     5
+        Inotify_Watcher      Off
         Skip_Long_Lines      On
         storage.type         filesystem
 
