@@ -13,6 +13,7 @@
 - [Доступ через NetBird](#netbird-доступ-к-сервисам-без-port-forward)
 - [Vault (Raft, одна реплика)](#vault-raft-одна-реплика)
 - [PostgreSQL (StatefulSet)](#postgresql-statefulset)
+- [Elastic Stack (ELK)](#elastic-stack-elk)
 - [Эксплуатация: после перезагрузки VM](#эксплуатация-после-перезагрузки-vm)
 - [Мониторинг (kube-prometheus-stack)](#мониторинг-kube-prometheus-stack)
 - [Troubleshooting (из опыта этой лабы)](#troubleshooting-из-опыта-этой-лабы)
@@ -23,6 +24,7 @@
 | --- | --- |
 | Argo CD (NetBird) | `https://argocd-server.argocd.k8s.lab.internal` |
 | Grafana (NetBird) | `http://monitoring-grafana.monitoring.k8s.lab.internal` |
+| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal:5601` |
 | PostgreSQL (NetBird) | `postgres.postgres.k8s.lab.internal:5432`, `lab`, `lab_app` |
 | Prometheus | `https://prometheus.lab.local:30971` |
 | Hubble | `https://hubble.lab.local:30971` |
@@ -64,12 +66,13 @@ ArgoCD и Grafana перенесены на worker для разгрузки con
 | Хранилище        | local-path-provisioner v0.0.37 (default StorageClass `local-path`) |
 | Секреты          | Vault (чарт 0.34.0, Vault 2.0.3), Raft на PVC, 1 реплика, unseal при загрузке через systemd; конфигурация в `iac/vault` (OpenTofu) |
 | Мониторинг       | kube-prometheus-stack 91.9.0 (Prometheus, Grafana, Alertmanager), данные на PVC |
+| Логи | Elasticsearch, Logstash и Kibana `9.6.0` под управлением ECK `3.6.0` |
 | Сеть, наблюдаемость | Hubble (relay + UI), метрики Cilium в Prometheus |
 | Тестовые приложения | `nginx-demo`, `whoami`, `rbac-demo`, `netpol-demo`, `vault-demo` (multi-arch образы под arm64) |
 | База данных | PostgreSQL `postgres:17-bookworm` (проверена 17.11, arm64), StatefulSet, PVC 2Gi на worker |
 | Service mesh | Linkerd `edge-26.11.1`, Helm-чарты `2026.11.1`, Gateway API CRD `v1.5.1` |
 | Синхронизация секретов | External Secrets Operator, чарт `2.14.0`, Vault Kubernetes auth |
-| Доступ к сервисам | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana и PostgreSQL; Cloud-конфигурация в приватном репозитории Netbird |
+| Доступ к сервисам | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana, PostgreSQL и Kibana; Cloud-конфигурация в приватном репозитории Netbird |
 
 ## Подготовка ОС (все ноды)
 
@@ -516,6 +519,18 @@ kubectl -n postgres exec postgres-0 -- \
 
 Redis 8.12.0 развёрнут в namespace `redis-lab` и управляется приложением Argo CD `redis-lab`.
 
+## Elastic Stack (ELK)
+
+Argo CD управляет ECK `3.6.0` через `bootstrap/elastic-operator.yaml` и Elastic Stack `9.6.0` через `workloads/elk/`. Elasticsearch и Logstash работают на control-plane. У Elasticsearch одна нода и PVC 5 ГиБ класса `local-path`. Статус `yellow` ожидаем, когда для реплик шардов нет второй ноды.
+
+Logstash принимает тестовые события на loopback-интерфейсе пода, порт `8080`, и записывает их в `logstash-lab-*`. Сбор логов всего кластера пока не настроен. В Kibana Discover тестовые события можно посмотреть запросом ES|QL.
+
+```esql
+FROM logstash-lab-*
+| SORT @timestamp DESC
+| LIMIT 20
+```
+
 ## Linkerd (service mesh)
 
 Установлен Linkerd `edge-26.11.1` (Linux ARM64 CLI, Helm-чарты `2026.11.1`). Control plane на ноде `kubernetes`, по одной реплике, с toleration control-plane: `linkerd-destination` (4/4), `linkerd-identity` (2/2), `linkerd-proxy-injector` (2/2). Linkerd Viz и дополнительный Prometheus не устанавливались.
@@ -558,7 +573,7 @@ mTLS подтверждён: серверные метрики показыва�
 
 ## NetBird: доступ к сервисам без port-forward
 
-ArgoCD доступен с Mac, подключённого к NetBird Cloud: **https://argocd-server.argocd.k8s.lab.internal**. DNS возвращает ClusterIP `10.106.250.7`; доступ с Mac проверен ответом HTTP 200. Самоподписанный сертификат по-прежнему требует доверия в браузере. Grafana опубликована через NetworkResource, PostgreSQL — через Terraform в отдельном репозитории NetBird; адреса и политики описаны ниже.
+ArgoCD доступен с Mac, подключённого к NetBird Cloud: **https://argocd-server.argocd.k8s.lab.internal**. DNS возвращает ClusterIP `10.106.250.7`; доступ с Mac проверен ответом HTTP 200. Самоподписанный сертификат по-прежнему требует доверия в браузере. Grafana опубликована через NetworkResource, PostgreSQL и Kibana — через Terraform в приватном репозитории NetBird; адреса и политики описаны ниже.
 
 Конфигурация NetBird Cloud теперь управляется приватным репозиторием Netbird. Изменения Cloud-групп, политик, ресурсов и DNS выполнять там через Terraform plan/apply. Kubernetes router и существующие манифесты оператора остаются здесь; перед изменением совместно управляемых объектов нужно согласовать владельца полей.
 
@@ -636,6 +651,23 @@ nc -vz -w 5 postgres.postgres.k8s.lab.internal 5432
 ```
 
 11 ноября 2026 Terraform apply в репозитории Netbird создал четыре объекта без изменения существующих. С Mac проверены DNS `10.98.193.66`, маршрут через `utun100`, TCP/5432 и SCRAM-SHA-256 запрос аутентификации для `lab_app`/`lab`. Полный SQL login требует существующего пароля и этой проверкой не выполнялся.
+
+### Kibana через NetBird
+
+Откройте **https://elk-kb-http.elk.k8s.lab.internal:5601** с устройства из группы `k8s-lab-admins`. Приватный репозиторий NetBird управляет DNS-записью, маршрутом `10.100.79.175/32` и правилом TCP/5601. Если Service `elk/elk-kb-http` будет пересоздан с новым ClusterIP, обновите маршрут в этом репозитории.
+
+Войдите как `elastic`. Пароль можно получить из кластера с помощью kubeconfig с доступом к Secret.
+
+```bash
+kubectl -n elk get secret elk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 -d
+echo
+```
+
+14 декабря 2026 года страница входа с Mac через NetBird вернула HTTP 200. Браузер может предупредить о внутреннем сертификате ECK. В команде ниже проверка сертификата отключена для диагностики соединения.
+
+```bash
+curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal:5601/login
+```
 
 ### Маршруты роутера
 

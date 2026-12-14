@@ -13,6 +13,7 @@ A Kubernetes lab cluster deployed with `kubeadm` for learning and experimentatio
 - [NetBird access](#netbird-service-access-without-port-forward)
 - [Vault (Raft, single replica)](#vault-raft-single-replica)
 - [PostgreSQL (StatefulSet)](#postgresql-statefulset)
+- [Elastic Stack (ELK)](#elastic-stack-elk)
 - [Operations: after a VM reboot](#operations-after-a-vm-reboot)
 - [Monitoring (kube-prometheus-stack)](#monitoring-kube-prometheus-stack)
 - [Troubleshooting (lessons from this lab)](#troubleshooting-lessons-from-this-lab)
@@ -23,6 +24,7 @@ A Kubernetes lab cluster deployed with `kubeadm` for learning and experimentatio
 | --- | --- |
 | Argo CD (NetBird) | `https://argocd-server.argocd.k8s.lab.internal` |
 | Grafana (NetBird) | `http://monitoring-grafana.monitoring.k8s.lab.internal` |
+| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal:5601` |
 | PostgreSQL (NetBird) | `postgres.postgres.k8s.lab.internal:5432`, `lab`, `lab_app` |
 | Prometheus | `https://prometheus.lab.local:30971` |
 | Hubble | `https://hubble.lab.local:30971` |
@@ -64,12 +66,13 @@ The worker firewall (`ufw`, `default deny incoming`) allows only SSH (22) and al
 | Storage | local-path-provisioner v0.0.37 (default StorageClass `local-path`) |
 | Secrets | Vault (chart 0.34.0, Vault 2.0.3), Raft on a PVC, 1 replica, boot-time unseal via systemd; configuration in `iac/vault` (OpenTofu) |
 | Monitoring | kube-prometheus-stack 91.9.0 (Prometheus, Grafana, Alertmanager), data on PVCs |
+| Logs | Elasticsearch, Logstash, and Kibana `9.6.0` managed by ECK `3.6.0` |
 | Network observability | Hubble (relay + UI), Cilium metrics in Prometheus |
 | Demo applications | `nginx-demo`, `whoami`, `rbac-demo`, `netpol-demo`, `vault-demo` (multi-arch images supporting arm64) |
 | Database | PostgreSQL `postgres:17-bookworm` (verified 17.11, arm64), StatefulSet, 2Gi PVC on worker |
 | Service mesh | Linkerd `edge-26.11.1`, Helm charts `2026.11.1`, Gateway API CRDs `v1.5.1` |
 | Secret synchronization | External Secrets Operator, chart `2.14.0`, Vault Kubernetes auth |
-| Service access | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana, PostgreSQL; Cloud configuration in the private Netbird repository |
+| Service access | NetBird Cloud + Operator `0.9.0`, NetBird router: ArgoCD, Grafana, PostgreSQL, Kibana; Cloud configuration in the private Netbird repository |
 
 ## OS preparation (all nodes)
 
@@ -516,6 +519,18 @@ Verified: password-based TCP login, creating tables and changing its own data in
 
 Redis 8.12.0 runs in the `redis-lab` namespace and is managed by the `redis-lab` Argo CD application.
 
+## Elastic Stack (ELK)
+
+Argo CD manages ECK `3.6.0` through `bootstrap/elastic-operator.yaml` and the Elastic Stack `9.6.0` through `workloads/elk/`. Elasticsearch and Logstash run on the control plane. Elasticsearch has one node and a 5 GiB `local-path` PVC. A `yellow` health status is expected when replica shards have no second node.
+
+Logstash receives lab events on pod loopback port `8080` and writes to `logstash-lab-*`. Cluster-wide log collection is currently disabled. In Kibana Discover, use ES|QL to view test events.
+
+```esql
+FROM logstash-lab-*
+| SORT @timestamp DESC
+| LIMIT 20
+```
+
 ## Linkerd (service mesh)
 
 Installed Linkerd `edge-26.11.1` (Linux ARM64 CLI, Helm charts `2026.11.1`). Its control plane runs on node `kubernetes`, one replica per component, with a control-plane toleration: `linkerd-destination` (4/4), `linkerd-identity` (2/2), and `linkerd-proxy-injector` (2/2). Linkerd Viz and an additional Prometheus were not installed.
@@ -558,7 +573,7 @@ mTLS was confirmed: server metrics show `tls="true"` and `client_id`, while clie
 
 ## NetBird: service access without port-forward
 
-ArgoCD is available from the Mac connected to NetBird Cloud: **https://argocd-server.argocd.k8s.lab.internal**. DNS resolves to ClusterIP `10.106.250.7`; access from the Mac was verified with HTTP 200. The self-signed certificate still requires browser trust. Grafana is exposed through NetworkResource and PostgreSQL through Terraform in the separate NetBird repository; addresses and policies are described below.
+ArgoCD is available from the Mac connected to NetBird Cloud: **https://argocd-server.argocd.k8s.lab.internal**. DNS resolves to ClusterIP `10.106.250.7`; access from the Mac was verified with HTTP 200. The self-signed certificate still requires browser trust. Grafana uses a Kubernetes NetworkResource. Terraform in the private NetBird repository manages access to PostgreSQL and Kibana.
 
 NetBird Cloud configuration is now managed in the private Netbird repository. Change Cloud groups, policies, resources, and DNS there through Terraform plan/apply. The Kubernetes router and existing operator manifests remain here; agree on field ownership before changing jointly managed objects.
 
@@ -636,6 +651,23 @@ nc -vz -w 5 postgres.postgres.k8s.lab.internal 5432
 ```
 
 On 11 November 2026, Terraform apply in the Netbird repository created four objects without changing existing ones. The Mac verified DNS `10.98.193.66`, routing through `utun100`, TCP/5432, and a SCRAM-SHA-256 authentication challenge for `lab_app`/`lab`. Full SQL login requires the existing password and was not performed by this check.
+
+### Kibana through NetBird
+
+Open **https://elk-kb-http.elk.k8s.lab.internal:5601** from a device in `k8s-lab-admins`. The private NetBird repository manages the DNS record, route `10.100.79.175/32`, and TCP/5601 policy. If the `elk/elk-kb-http` Service is recreated with a new ClusterIP, update the route in that repository.
+
+Sign in as `elastic`. Retrieve the password from the cluster using an authorized kubeconfig.
+
+```bash
+kubectl -n elk get secret elk-es-elastic-user -o jsonpath='{.data.elastic}' | base64 -d
+echo
+```
+
+On 14 December 2026, the login page returned HTTP 200 from the Mac over NetBird. The browser may warn about the internal ECK certificate. This connectivity check skips certificate verification.
+
+```bash
+curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal:5601/login
+```
 
 ### Router routes
 
