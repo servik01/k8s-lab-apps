@@ -28,6 +28,14 @@ spec:
               memory: 512Mi
             limits:
               memory: 768Mi
+          volumeMounts:
+            - name: cluster-logs-template
+              mountPath: /usr/share/logstash/templates
+              readOnly: true
+      volumes:
+        - name: cluster-logs-template
+          configMap:
+            name: elk-cluster-logs-template
   pipelines:
     - pipeline.id: main
       pipeline.workers: 1
@@ -49,3 +57,98 @@ spec:
             index => "logstash-lab-%{+yyyy.MM.dd}"
           }
         }
+
+    - pipeline.id: kubernetes
+      pipeline.workers: 1
+      queue.type: persisted
+      queue.max_bytes: 128mb
+      config.string: |
+        input {
+          http {
+            port => 8081
+            threads => 2
+            response_code => 202
+          }
+        }
+        filter {
+          mutate {
+            rename => { "log" => "message" }
+          }
+        }
+        output {
+          elasticsearch {
+            hosts => [ "${LAB_ES_HOSTS}" ]
+            user => "${LAB_ES_USER}"
+            password => "${LAB_ES_PASSWORD}"
+            ssl_certificate_authorities => "${LAB_ES_SSL_CERTIFICATE_AUTHORITY}"
+            ecs_compatibility => "v8"
+            data_stream => true
+            data_stream_auto_routing => false
+            data_stream_type => "logs"
+            data_stream_dataset => "k8s.container"
+            data_stream_namespace => "lab"
+            ilm_enabled => false
+            manage_template => true
+            template_api => "composable"
+            template_name => "elk-cluster-logs"
+            template => "/usr/share/logstash/templates/cluster-logs.json"
+            template_overwrite => true
+          }
+        }
+  services:
+    - name: collector
+      service:
+        spec:
+          ports:
+            - name: http
+              port: 8081
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: elk-cluster-logs-template
+  namespace: elk
+data:
+  cluster-logs.json: |
+    {
+      "index_patterns": ["logs-k8s.container-lab"],
+      "priority": 501,
+      "data_stream": {},
+      "template": {
+        "settings": {"number_of_replicas": 0},
+        "lifecycle": {"data_retention": "7d"},
+        "mappings": {
+          "properties": {
+            "message": {"type": "match_only_text"},
+            "stream": {"type": "keyword"},
+            "kubernetes": {
+              "properties": {
+                "namespace_name": {"type": "keyword"},
+                "pod_name": {"type": "keyword"},
+                "container_name": {"type": "keyword"},
+                "host": {"type": "keyword"}
+              }
+            }
+          }
+        }
+      }
+    }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: elk-logstash-ingress
+  namespace: elk
+spec:
+  podSelector:
+    matchLabels:
+      logstash.k8s.elastic.co/name: elk
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: fluent-bit
+      ports:
+        - protocol: TCP
+          port: 8081
