@@ -1,0 +1,51 @@
+apiVersion: logstash.k8s.elastic.co/v1alpha1
+kind: Logstash
+metadata:
+  name: elk
+  namespace: elk
+spec:
+  version: 9.6.0
+  count: 1
+  elasticsearchRefs:
+    - name: elk
+      clusterName: lab
+  podTemplate:
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: kubernetes
+      tolerations:
+        - key: node-role.kubernetes.io/control-plane
+          operator: Exists
+          effect: NoSchedule
+      containers:
+        - name: logstash
+          env:
+            - name: LS_JAVA_OPTS
+              value: "-Xms256m -Xmx256m"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 512Mi
+            limits:
+              memory: 768Mi
+  pipelines:
+    - pipeline.id: main
+      pipeline.workers: 1
+      config.string: |
+        input {
+          http {
+            host => "127.0.0.1"
+            port => 8080
+          }
+        }
+        output {
+          elasticsearch {
+            hosts => [ "${LAB_ES_HOSTS}" ]
+            user => "${LAB_ES_USER}"
+            password => "${LAB_ES_PASSWORD}"
+            ssl_certificate_authorities => "${LAB_ES_SSL_CERTIFICATE_AUTHORITY}"
+            data_stream => false
+            ilm_enabled => false
+            index => "logstash-lab-%{+yyyy.MM.dd}"
+          }
+        }
