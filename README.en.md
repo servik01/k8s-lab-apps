@@ -41,7 +41,7 @@ Run the systemd command on the control-plane. See the service sections for DNS, 
 | Role | Hostname | IP | OS | RAM |
 |------|----------|----|----|-----|
 | control-plane | kubernetes | 192.168.64.55 | Debian 13 | 6 GB |
-| worker | k8s-worker | 192.168.64.57 | Debian 13 | 4 GB |
+| worker | k8s-worker | 192.168.64.57 | Debian 13 | 6 GB |
 
 Control-plane endpoint: `k8s-api.lab.local` → `192.168.64.55` (configured in `/etc/hosts` on every node).
 
