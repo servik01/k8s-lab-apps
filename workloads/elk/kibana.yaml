@@ -8,6 +8,16 @@ spec:
   count: 1
   elasticsearchRef:
     name: elk
+  http:
+    service:
+      spec:
+        ports:
+          - name: https
+            port: 443
+            targetPort: 5601
+          - name: https-alt
+            port: 5601
+            targetPort: 5601
   podTemplate:
     spec:
       containers:

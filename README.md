@@ -24,7 +24,7 @@
 | --- | --- |
 | Argo CD (NetBird) | `https://argocd-server.argocd.k8s.lab.internal` |
 | Grafana (NetBird) | `http://monitoring-grafana.monitoring.k8s.lab.internal` |
-| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal:5601` |
+| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal` |
 | PostgreSQL (NetBird) | `postgres.postgres.k8s.lab.internal:5432`, `lab`, `lab_app` |
 | Prometheus | `https://prometheus.lab.local:30971` |
 | Hubble | `https://hubble.lab.local:30971` |
@@ -655,7 +655,7 @@ nc -vz -w 5 postgres.postgres.k8s.lab.internal 5432
 
 ### Kibana через NetBird
 
-Откройте **https://elk-kb-http.elk.k8s.lab.internal:5601** с устройства из группы `k8s-lab-admins`. Приватный репозиторий NetBird управляет DNS-записью, маршрутом `10.100.79.175/32` и правилом TCP/5601. Если Service `elk/elk-kb-http` будет пересоздан с новым ClusterIP, обновите маршрут в этом репозитории.
+Откройте **https://elk-kb-http.elk.k8s.lab.internal** с устройства из группы `k8s-lab-admins`. Приватный репозиторий NetBird управляет DNS-записью, маршрутом `10.100.79.175/32` и правилом TCP/443. Если Service `elk/elk-kb-http` будет пересоздан с новым ClusterIP, обновите маршрут в этом репозитории.
 
 Войдите как `elastic`. Пароль можно получить из кластера с помощью kubeconfig с доступом к Secret.
 
@@ -667,7 +667,7 @@ echo
 14 декабря 2026 года страница входа с Mac через NetBird вернула HTTP 200. Браузер может предупредить о внутреннем сертификате ECK. В команде ниже проверка сертификата отключена для диагностики соединения.
 
 ```bash
-curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal:5601/login
+curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal/login
 ```
 
 ### Маршруты роутера

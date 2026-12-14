@@ -24,7 +24,7 @@ A Kubernetes lab cluster deployed with `kubeadm` for learning and experimentatio
 | --- | --- |
 | Argo CD (NetBird) | `https://argocd-server.argocd.k8s.lab.internal` |
 | Grafana (NetBird) | `http://monitoring-grafana.monitoring.k8s.lab.internal` |
-| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal:5601` |
+| Kibana (NetBird) | `https://elk-kb-http.elk.k8s.lab.internal` |
 | PostgreSQL (NetBird) | `postgres.postgres.k8s.lab.internal:5432`, `lab`, `lab_app` |
 | Prometheus | `https://prometheus.lab.local:30971` |
 | Hubble | `https://hubble.lab.local:30971` |
@@ -655,7 +655,7 @@ On 11 November 2026, Terraform apply in the Netbird repository created four obje
 
 ### Kibana through NetBird
 
-Open **https://elk-kb-http.elk.k8s.lab.internal:5601** from a device in `k8s-lab-admins`. The private NetBird repository manages the DNS record, route `10.100.79.175/32`, and TCP/5601 policy. If the `elk/elk-kb-http` Service is recreated with a new ClusterIP, update the route in that repository.
+Open **https://elk-kb-http.elk.k8s.lab.internal** from a device in `k8s-lab-admins`. The private NetBird repository manages the DNS record, route `10.100.79.175/32`, and TCP/443 policy. If the `elk/elk-kb-http` Service is recreated with a new ClusterIP, update the route in that repository.
 
 Sign in as `elastic`. Retrieve the password from the cluster using an authorized kubeconfig.
 
@@ -667,7 +667,7 @@ echo
 On 14 December 2026, the login page returned HTTP 200 from the Mac over NetBird. The browser may warn about the internal ECK certificate. This connectivity check skips certificate verification.
 
 ```bash
-curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal:5601/login
+curl -ksS -o /dev/null -w '%{http_code}\n' https://elk-kb-http.elk.k8s.lab.internal/login
 ```
 
 ### Router routes
