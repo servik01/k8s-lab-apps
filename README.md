@@ -523,12 +523,13 @@ Redis 8.12.0 развёрнут в namespace `redis-lab` и управляетс
 
 Argo CD управляет ECK `3.6.0` через `bootstrap/elastic-operator.yaml` и Elastic Stack `9.6.0` через `workloads/elk/`. Elasticsearch и Logstash работают на control-plane. У Elasticsearch одна нода и PVC 5 ГиБ класса `local-path`. Статус `yellow` ожидаем, когда для реплик шардов нет второй ноды.
 
-Logstash принимает тестовые события на loopback-интерфейсе пода, порт `8080`, и записывает их в `logstash-lab-*`. Сбор логов всего кластера пока не настроен. В Kibana Discover тестовые события можно посмотреть запросом ES|QL.
+Fluent Bit работает на обеих нодах и передаёт stdout/stderr контейнеров через Logstash в поток `logs-k8s.container-lab`. Namespace `elk` исключён из сбора. Elasticsearch хранит логи не менее 7 дней по политике жизненного цикла потока. Тестовый вход Logstash на loopback-порту `8080` по-прежнему пишет в `logstash-lab-*`. В Kibana Discover откройте ES|QL:
 
 ```esql
-FROM logstash-lab-*
+FROM logs-k8s.container-lab
+| KEEP @timestamp, kubernetes.namespace_name, kubernetes.pod_name, kubernetes.container_name, message
 | SORT @timestamp DESC
-| LIMIT 20
+| LIMIT 100
 ```
 
 ## Linkerd (service mesh)

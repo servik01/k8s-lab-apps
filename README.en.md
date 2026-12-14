@@ -523,12 +523,13 @@ Redis 8.12.0 runs in the `redis-lab` namespace and is managed by the `redis-lab`
 
 Argo CD manages ECK `3.6.0` through `bootstrap/elastic-operator.yaml` and the Elastic Stack `9.6.0` through `workloads/elk/`. Elasticsearch and Logstash run on the control plane. Elasticsearch has one node and a 5 GiB `local-path` PVC. A `yellow` health status is expected when replica shards have no second node.
 
-Logstash receives lab events on pod loopback port `8080` and writes to `logstash-lab-*`. Cluster-wide log collection is currently disabled. In Kibana Discover, use ES|QL to view test events.
+Fluent Bit runs on both nodes and ships container stdout/stderr through Logstash to `logs-k8s.container-lab`. Collection excludes the `elk` namespace. Elasticsearch retains logs for at least 7 days under the data stream lifecycle policy. The Logstash test input on loopback port `8080` still writes to `logstash-lab-*`. In Kibana Discover, use ES|QL:
 
 ```esql
-FROM logstash-lab-*
+FROM logs-k8s.container-lab
+| KEEP @timestamp, kubernetes.namespace_name, kubernetes.pod_name, kubernetes.container_name, message
 | SORT @timestamp DESC
-| LIMIT 20
+| LIMIT 100
 ```
 
 ## Linkerd (service mesh)
