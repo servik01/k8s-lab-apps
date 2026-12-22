@@ -1,0 +1,18 @@
+repository: https://github.com/servik01/k8s-lab-apps.git
+revision: main
+clusterName: cluster_for_testing
+clusterEndpoint: ""
+region: eu-north-1
+karpenterVersion: "1.15.1"
+interruptionQueue: ""
+amiAlias: al2023@v20261026
+instanceProfile: ""
+securityGroup: ""
+subnets: []
+workloads:
+  nginx-demo:
+    path: workloads/nginx-demo
+  whoami:
+    path: workloads/whoami
+  rbac-demo:
+    path: eks/workloads/rbac-demo

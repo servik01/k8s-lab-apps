@@ -1,0 +1,94 @@
+{{- range $name, $app := .Values.workloads }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    stockholm-gitops: workload
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    repoURL: {{ $.Values.repository }}
+    targetRevision: {{ $.Values.revision }}
+    path: {{ $app.path }}
+    {{- with $app.helm }}
+    helm:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: {{ $name }}
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions: [CreateNamespace=true]
+{{- end }}
+{{- range $name, $wave := dict "karpenter-crd" "0" "karpenter" "1" "karpenter-nodepool" "2" }}
+---
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  annotations:
+    argocd.argoproj.io/sync-wave: {{ $wave | quote }}
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  project: default
+  source:
+    {{- if eq $name "karpenter-nodepool" }}
+    repoURL: {{ $.Values.repository }}
+    targetRevision: {{ $.Values.revision }}
+    path: eks/karpenter
+    helm:
+      valuesObject:
+        amiAlias: {{ $.Values.amiAlias | quote }}
+        instanceProfile: {{ required "instanceProfile is required" $.Values.instanceProfile | quote }}
+        securityGroup: {{ required "securityGroup is required" $.Values.securityGroup | quote }}
+        subnets: {{ required "subnets are required" $.Values.subnets | toJson }}
+    {{- else }}
+    repoURL: public.ecr.aws/karpenter
+    targetRevision: {{ $.Values.karpenterVersion | quote }}
+    chart: {{ $name }}
+    {{- if eq $name "karpenter" }}
+    helm:
+      skipCrds: true
+      valuesObject:
+        replicas: 1
+        nodeSelector:
+          workload-tier: system
+        serviceAccount:
+          name: karpenter
+        settings:
+          clusterName: {{ $.Values.clusterName | quote }}
+          {{- with $.Values.clusterEndpoint }}
+          clusterEndpoint: {{ . | quote }}
+          {{- end }}
+          eksControlPlane: true
+          interruptionQueue: {{ required "interruptionQueue is required" $.Values.interruptionQueue | quote }}
+        controller:
+          env:
+            - name: AWS_REGION
+              value: {{ $.Values.region | quote }}
+          resources:
+            requests: {cpu: 100m, memory: 256Mi}
+            limits: {memory: 512Mi}
+    {{- end }}
+    {{- end }}
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: karpenter
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions: [CreateNamespace=true, ServerSideApply=true]
+{{- end }}

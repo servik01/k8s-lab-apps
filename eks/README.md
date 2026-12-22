@@ -1,34 +1,29 @@
-# EKS GitOps
+# GitOps для EKS в Стокгольме
 
-Каталоги `eks/workloads/*` автоматически обнаруживаются ApplicationSet `eks-workloads` в EKS. Ветка — `main`, период проверки — 60 секунд. Домашний кластер продолжает использовать `workloads/*` и свой bootstrap.
+Путь `eks/` — корневой Helm-чарт для Argo CD в `cluster_for_testing`. Bootstrap из
+`tf-aws-infrastructure` создаёт Application `stockholm-eks` и передаёт фактические ID
+подсетей и security group, имя instance profile и очереди Karpenter. После этого Argo CD
+следит за веткой `main`.
 
-Для нового приложения создайте `eks/workloads/<name>/` с Kubernetes manifests, `kustomization.yaml` или Helm `Chart.yaml` и `values.yaml`, затем выполните commit/push в этот репозиторий. Отдельный Argo CD Application YAML и изменения инфраструктурного репозитория не нужны. Argo CD определяет тип источника автоматически. Имя каталога должно быть допустимым именем Kubernetes namespace; используйте короткие уникальные имена в lowercase с дефисами. Не задавайте в manifests другой namespace.
+Список приложений и путей к исходникам задан в `values.yaml`. `nginx-demo` и
+`whoami` используют общие манифесты из `workloads/`. `rbac-demo` использует EKS-вариант
+с отдельным cluster-wide RBAC. Для общего Helm-чарта можно указать путь к чарту
+и передать настройки EKS в `helm.valuesObject` или `helm.valueFiles` в Application.
+Vault и monitoring требуют настройки хранилища и размещения перед подключением.
 
-Каждый каталог создаёт Application и namespace с тем же именем. Включены auto-sync, self-heal, prune и CreateNamespace. Изменение файлов автоматически обновляет workload. Удаление каталога с push удаляет Application и его ресурсы, в том числе последнего приложения. Namespace, созданный CreateNamespace, может остаться. Переименование каталога означает удаление старого приложения и создание нового.
+Чарт создаёт приложения в порядке CRD Karpenter → контроллер → EC2NodeClass и NodePool →
+прикладные workloads. Контроллер стартует на системной группе. NodePool ограничен
+8 vCPU и 32 GiB, использует on-demand и AL2023. Для добавления EKS-приложения внесите
+его имя и путь в `workloads`. Удаление записи приводит к очистке ресурсов приложения
+через Argo CD. Определения kubeadm bootstrap находятся в `bootstrap/`.
 
-`whoami` — EKS-вариант: две реплики и ClusterIP Service, без домашнего Ingress и зависимостей nginx/cert-manager. Он независим от `workloads/whoami`: изменения для EKS вносите сюда. Перед добавлением приложений проверяйте CPU, память, Pod IP, storage и зависимости. Не храните секреты в Git.
-
-Bootstrap и инструкция установки Argo CD: https://github.com/servik01/tf-aws-create-eks-cluster/tree/main/examples/terragrunt/argocd/bootstrap
-
-Проверка:
-
-```sh
-kubectl --context example-eks -n argocd get applicationsets,applications
-kubectl --context example-eks -n whoami get pods,service
-```
-
-## Дополнительные демо
-
-- `nginx-demo`: две реплики nginx, ClusterIP Service, без Ingress. Открыть: `kubectl --context example-eks -n nginx-demo port-forward svc/nginx-demo 8082:80`, затем http://localhost:8082.
-- `rbac-demo`: Deployment/sample и ServiceAccount/dev-viewer. Role разрешает чтение pods и pods/log в namespace rbac-demo; ClusterRole/eks-demo-node-reader разрешает чтение nodes. Изменение ресурсов не разрешено. ClusterRole и ClusterRoleBinding имеют отдельные имена для EKS-демо.
-
-Проверка RBAC от имени ServiceAccount (команды выполняет администратор с правом impersonate):
+Проверка структуры до развёртывания:
 
 ```sh
-kubectl --context example-eks auth can-i list pods -n rbac-demo --as=system:serviceaccount:rbac-demo:dev-viewer
-kubectl --context example-eks auth can-i get nodes --as=system:serviceaccount:rbac-demo:dev-viewer
-kubectl --context example-eks auth can-i delete pods -n rbac-demo --as=system:serviceaccount:rbac-demo:dev-viewer
-kubectl --context example-eks auth can-i get secrets -n rbac-demo --as=system:serviceaccount:rbac-demo:dev-viewer
+helm template stockholm-eks ./eks --namespace argocd \
+  --set interruptionQueue=test --set instanceProfile=test \
+  --set securityGroup=sg-example --set 'subnets={subnet-example}'
+helm template karpenter-nodepool ./eks/karpenter \
+  --set instanceProfile=test --set securityGroup=sg-example \
+  --set 'subnets={subnet-example}'
 ```
-
-Ожидается: yes, yes, no, no. На EKS не добавлены домашние local-path, Vault, monitoring и netpol-demo: им нужна отдельная настройка storage, зависимостей или enforcement сетевых политик.
