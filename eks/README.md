@@ -15,7 +15,7 @@ Vault и monitoring требуют настройки хранилища и ра
 
 Чарт создаёт приложения в порядке CRD Karpenter → контроллер → EC2NodeClass и NodePool →
 прикладные workloads. Контроллер стартует на системной группе. NodePool ограничен
-8 vCPU и 32 GiB, создаёт ноды `t3.medium` с on-demand и AL2023. Для добавления EKS-приложения внесите
+8 vCPU и 32 GiB, создаёт ноды `t3.large` с on-demand и AL2023. Для добавления EKS-приложения внесите
 его имя и путь в `workloads`. Удаление записи приводит к очистке ресурсов приложения
 через Argo CD. Определения kubeadm bootstrap находятся в `bootstrap/`.
 
