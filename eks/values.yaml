@@ -16,3 +16,88 @@ workloads:
     path: workloads/whoami
   rbac-demo:
     path: eks/workloads/rbac-demo
+  ebs-storage:
+    path: eks/workloads/ebs-storage
+  netpol-demo:
+    path: workloads/netpol-demo
+  redis-lab:
+    path: eks/workloads/redis-lab
+    wave: 4
+  postgres:
+    path: eks/workloads/postgres
+    wave: 4
+  elastic-operator:
+    chart: eck-operator
+    repoURL: https://helm.elastic.co
+    targetRevision: "3.6.0"
+    namespace: elastic-system
+    component: operator
+    serverSideApply: true
+    ignoreDifferences:
+      - group: admissionregistration.k8s.io
+        kind: ValidatingWebhookConfiguration
+        jqPathExpressions:
+          - '.webhooks[]?.clientConfig.caBundle'
+    helm:
+      releaseName: elastic-operator
+  elk:
+    path: eks/workloads/elk
+    wave: 4
+  monitoring:
+    path: workloads/monitoring
+    wave: 4
+    serverSideApply: true
+    helm:
+      valuesObject:
+        grafanaLocalStorage:
+          enabled: false
+        kube-prometheus-stack:
+          alertmanager:
+            alertmanagerSpec:
+              nodeSelector:
+                kubernetes.io/hostname: null
+                workload-tier: applications
+              tolerations: []
+              storage:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: eks-gp3
+          grafana:
+            deploymentStrategy:
+              type: Recreate
+            nodeSelector:
+              kubernetes.io/hostname: null
+              workload-tier: applications
+            resources:
+              requests:
+                cpu: 50m
+                memory: 192Mi
+              limits:
+                memory: 384Mi
+            persistence:
+              existingClaim: ""
+              storageClassName: eks-gp3
+              size: 1Gi
+          prometheus:
+            prometheusSpec:
+              nodeSelector:
+                workload-tier: applications
+              tolerations: []
+              storageSpec:
+                volumeClaimTemplate:
+                  spec:
+                    storageClassName: eks-gp3
+          prometheusOperator:
+            admissionWebhooks:
+              certManager:
+                enabled: false
+              patch:
+                enabled: true
+          kubeControllerManager:
+            enabled: false
+          kubeScheduler:
+            enabled: false
+          kubeEtcd:
+            enabled: false
+          kubeProxy:
+            enabled: true

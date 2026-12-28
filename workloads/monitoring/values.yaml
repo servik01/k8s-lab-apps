@@ -1,3 +1,6 @@
+grafanaLocalStorage:
+  enabled: true
+
 kube-prometheus-stack:
   alertmanager:
     enabled: true

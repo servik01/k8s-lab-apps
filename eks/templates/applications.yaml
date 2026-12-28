@@ -6,29 +6,44 @@ metadata:
   name: {{ $name }}
   namespace: {{ $.Release.Namespace }}
   labels:
-    stockholm-gitops: workload
+    stockholm-gitops: {{ $app.component | default "workload" }}
   annotations:
-    argocd.argoproj.io/sync-wave: "3"
+    argocd.argoproj.io/sync-wave: {{ $app.wave | default 3 | quote }}
   finalizers:
     - resources-finalizer.argocd.argoproj.io
 spec:
   project: default
   source:
-    repoURL: {{ $.Values.repository }}
-    targetRevision: {{ $.Values.revision }}
-    path: {{ $app.path }}
+    repoURL: {{ $app.repoURL | default $.Values.repository }}
+    targetRevision: {{ $app.targetRevision | default $.Values.revision | quote }}
+    {{- if $app.chart }}
+    chart: {{ $app.chart }}
+    {{- else }}
+    path: {{ required "workload path is required" $app.path }}
+    {{- end }}
     {{- with $app.helm }}
     helm:
       {{- toYaml . | nindent 6 }}
     {{- end }}
   destination:
     server: https://kubernetes.default.svc
-    namespace: {{ $name }}
+    namespace: {{ $app.namespace | default $name }}
+  {{- with $app.ignoreDifferences }}
+  ignoreDifferences:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
   syncPolicy:
     automated:
       prune: true
       selfHeal: true
-    syncOptions: [CreateNamespace=true]
+    syncOptions:
+      - CreateNamespace=true
+      {{- if $app.ignoreDifferences }}
+      - RespectIgnoreDifferences=true
+      {{- end }}
+      {{- if $app.serverSideApply }}
+      - ServerSideApply=true
+      {{- end }}
 {{- end }}
 {{- range $name, $wave := dict "karpenter-crd" "0" "karpenter" "1" "karpenter-nodepool" "2" }}
 ---

@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../workloads/rbac-demo
+patches:
+  - target:
+      group: rbac.authorization.k8s.io
+      version: v1
+      kind: ClusterRole
+      name: node-reader
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: eks-demo-node-reader
+  - target:
+      group: rbac.authorization.k8s.io
+      version: v1
+      kind: ClusterRoleBinding
+      name: dev-viewer-node-reader
+    patch: |-
+      - op: replace
+        path: /metadata/name
+        value: eks-demo-dev-viewer-node-reader
+      - op: replace
+        path: /roleRef/name
+        value: eks-demo-node-reader

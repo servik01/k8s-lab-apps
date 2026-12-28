@@ -1,3 +1,4 @@
+{{- if .Values.grafanaLocalStorage.enabled }}
 apiVersion: v1
 kind: PersistentVolume
 metadata:
@@ -38,3 +39,4 @@ spec:
   resources:
     requests:
       storage: 1Gi
+{{- end }}

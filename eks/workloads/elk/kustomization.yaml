@@ -1,0 +1,50 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../../workloads/elk
+patches:
+  - target:
+      group: elasticsearch.k8s.elastic.co
+      kind: Elasticsearch
+      name: elk
+    patch: |-
+      - op: replace
+        path: /spec/nodeSets/0/podTemplate/spec/nodeSelector
+        value:
+          workload-tier: applications
+      - op: remove
+        path: /spec/nodeSets/0/podTemplate/spec/tolerations
+      - op: replace
+        path: /spec/nodeSets/0/volumeClaimTemplates/0/spec/storageClassName
+        value: eks-gp3
+  - target:
+      group: logstash.k8s.elastic.co
+      kind: Logstash
+      name: elk
+    patch: |-
+      - op: replace
+        path: /spec/podTemplate/spec/nodeSelector
+        value:
+          workload-tier: applications
+      - op: remove
+        path: /spec/podTemplate/spec/tolerations
+      - op: add
+        path: /spec/volumeClaimTemplates
+        value:
+          - metadata:
+              name: logstash-data
+            spec:
+              accessModes: [ReadWriteOnce]
+              storageClassName: eks-gp3
+              resources:
+                requests:
+                  storage: 1Gi
+  - target:
+      group: kibana.k8s.elastic.co
+      kind: Kibana
+      name: elk
+    patch: |-
+      - op: add
+        path: /spec/podTemplate/spec/nodeSelector
+        value:
+          workload-tier: applications
