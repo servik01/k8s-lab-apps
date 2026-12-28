@@ -54,9 +54,14 @@ workloads:
         kube-prometheus-stack:
           alertmanager:
             alertmanagerSpec:
-              nodeSelector:
-                kubernetes.io/hostname: null
-                workload-tier: applications
+              affinity:
+                nodeAffinity:
+                  requiredDuringSchedulingIgnoredDuringExecution:
+                    nodeSelectorTerms:
+                      - matchExpressions:
+                          - key: workload-tier
+                            operator: In
+                            values: [applications]
               tolerations: []
               storage:
                 volumeClaimTemplate:
@@ -65,9 +70,14 @@ workloads:
           grafana:
             deploymentStrategy:
               type: Recreate
-            nodeSelector:
-              kubernetes.io/hostname: null
-              workload-tier: applications
+            affinity:
+              nodeAffinity:
+                requiredDuringSchedulingIgnoredDuringExecution:
+                  nodeSelectorTerms:
+                    - matchExpressions:
+                        - key: workload-tier
+                          operator: In
+                          values: [applications]
             resources:
               requests:
                 cpu: 50m
