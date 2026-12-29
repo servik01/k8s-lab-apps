@@ -1,0 +1,23 @@
+data:
+  resource.customizations.health.elasticsearch.k8s.elastic.co_Elasticsearch: |
+    local status = obj.status or {}
+    local desired = 0
+    for _, nodeSet in ipairs((obj.spec or {}).nodeSets or {}) do
+      desired = desired + (nodeSet.count or 0)
+    end
+
+    if status.health == "red" or status.phase == "Invalid" then
+      return {status = "Degraded", message = "Elasticsearch is red or has invalid configuration"}
+    end
+
+    if status.phase == "Ready" and desired > 0 and status.availableNodes == desired then
+      if status.health == "green" then
+        return {status = "Healthy", message = "Elasticsearch is green"}
+      end
+      if status.health == "yellow" and desired == 1
+          and obj.metadata.namespace == "elk" and obj.metadata.name == "elk" then
+        return {status = "Healthy", message = "Single-node ELK is ready without replica redundancy"}
+      end
+    end
+
+    return {status = "Progressing", message = "Waiting for Elasticsearch health and node availability"}

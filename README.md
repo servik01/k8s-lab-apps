@@ -523,6 +523,17 @@ Redis 8.12.0 развёрнут в namespace `redis-lab` и управляетс
 
 Argo CD управляет ECK `3.6.0` через `bootstrap/elastic-operator.yaml` и Elastic Stack `9.6.0` через `workloads/elk/`. Elasticsearch и Logstash работают на control-plane. У Elasticsearch одна нода и PVC 5 ГиБ класса `local-path`. Статус `yellow` ожидаем, когда для реплик шардов нет второй ноды.
 
+Для домашнего Argo CD примените отдельную проверку готовности:
+
+```bash
+kubectl -n argocd patch configmap argocd-cm --type=merge \
+  --patch-file bootstrap/argocd-elasticsearch-health.patch.yaml
+```
+
+Она считает `elk/elk` готовым при `yellow`, когда ECK сообщает фазу `Ready`
+и единственная нода доступна. Статус `red` считается ошибкой. После переустановки
+Argo CD примените патч снова.
+
 Fluent Bit работает на обеих нодах и передаёт stdout/stderr контейнеров через Logstash в поток `logs-k8s.container-lab`. Namespace `elk` исключён из сбора. Elasticsearch хранит логи не менее 7 дней по политике жизненного цикла потока. Тестовый вход Logstash на loopback-порту `8080` по-прежнему пишет в `logstash-lab-*`. В Kibana Discover откройте ES|QL:
 
 ```esql
